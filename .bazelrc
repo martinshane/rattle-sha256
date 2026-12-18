@@ -1,0 +1,2 @@
+# Use the same local build options as the Rattle checkout, if present.
+try-import %workspace%/../rattle/rattle/user.bazelrc

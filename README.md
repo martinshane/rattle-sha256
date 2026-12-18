@@ -1,2 +1,232 @@
 # rattle-sha256
-SHA-256 for Rattle, Anthropic's verified programming language, proven to match FIPS 180-4 down to machine code. (Work in progress)
+
+A work-in-progress SHA-256 library for [Rattle](https://github.com/anthropics/rattle),
+with a mathematical specification and functional correctness proofs in AnTT.
+
+The goal is to prove that the scalar implementation computes the SHA-256
+digest specified by FIPS 180-4 for every supported input, including messages
+supplied in arbitrary chunks.
+
+> **Status — early development.** The specification and first implementation
+> primitives have been written. The toolchain has not yet checked them.
+> No correctness claim has been established, and there is no usable digest
+> API yet.
+
+## Current progress
+
+| Component | Status |
+|---|---|
+| Mathematical specification | Written, awaiting checking |
+| Initial hash and round constants | Written, equality checks awaiting verification |
+| 32-bit rotation | Implemented, proof pending |
+| Big-endian word parsing | Implemented, proof pending |
+| Primitive tests | Written, awaiting execution |
+| Message schedule | Specified |
+| Compression | Specified |
+| Padding and digest serialization | Specified |
+| One-shot hashing | Planned |
+| Streaming hashing | Mathematical model written |
+| Streaming equivalence theorem | Planned |
+
+## Specification
+
+[`specs/Lib.antt`](specs/Lib.antt) defines byte-oriented SHA-256 following
+[NIST FIPS 180-4](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.180-4.pdf).
+
+| FIPS section | Definition |
+|---|---|
+| §4.1.2 — SHA-256 functions | Imported from Rattle's SHA-256 semantics |
+| §4.2.2 — Round constants | `k` |
+| §5.1.1 — Padding | `zeros`, `suffix`, `pad` |
+| §5.2.1 — Message parsing | `read_word` |
+| §5.3.3 — Initial hash | `iv` |
+| §6.2.2 — Message schedule | `message_schedule` |
+| §6.2.2 — Compression | `steps`, `compress` |
+| §6.2.2 — Final digest | `encode`, `sha256` |
+
+The specification imports the word operations and round definitions from
+[RattleDenotation.Sha256](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/semantics/denotation/src/Sha256.antt).
+
+The reference specification and implementation contain independent copies
+of the initial hash and round constants. Two AnTT declarations check that
+the corresponding tables are equal.
+
+The supported message domain consists of byte strings shorter than
+2^61 bytes, so their bit lengths fit in the 64-bit SHA-256 length field.
+Messages requiring a fractional final byte are outside the scope of this
+library.
+
+## Planned API
+
+```rust
+pub fn digest(input: &[u8]) -> [u8; 32]
+
+impl Sha256 {
+    pub fn new() -> Sha256
+    pub fn update(&mut self, chunk: &[u8])
+    pub fn finalize(self) -> [u8; 32]
+}
+```
+
+The intended one-shot contract is:
+
+```rust
+#[total]
+pub fn digest(input: &[u8]) -> [u8; 32]
+    requires { length input.now < 2 ^ 61 }
+    ensures { result ≡ specs.sha256 input.now }
+```
+
+The length bound is a proof obligation for callers. Rattle's `requires`
+clauses do not perform runtime checks.
+
+The planned streaming theorem states that hashing any finite sequence
+of chunks produces the same digest as hashing their concatenation,
+provided the total message length is supported.
+
+The streaming model retains a byte count, eight chaining words and the
+unprocessed suffix of the message. Empty chunks are permitted.
+
+## Building
+
+The target is x86-64 Linux.
+
+This project follows the external Bazel module layout demonstrated by
+[Rattle's outside example](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/outside).
+
+Use sibling checkouts:
+
+```text
+workspace/
+├── rattle/
+│   ├── antt/
+│   ├── rattle/
+│   │   └── build/rattle
+│   └── x86-model/
+└── rattle-sha256/
+```
+
+The upstream revision for this project is:
+
+```text
+3237c1496bb7566637d2bacf51c67d8c984d4e56
+```
+
+From the parent workspace, prepare the upstream checkout:
+
+```sh
+git clone https://github.com/anthropics/rattle.git
+git -C rattle checkout 3237c1496bb7566637d2bacf51c67d8c984d4e56
+```
+
+Follow the upstream
+[compiler bootstrap instructions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
+
+Preserve the upstream repository's symlinks. The compiler must be available
+at `../rattle/rattle/build/rattle` relative to this project.
+
+The Bazel override selects the local checkout. It does not enforce the
+upstream Git revision.
+
+From the root of `rattle-sha256`, check the revision and run:
+
+```sh
+git -C ../rattle rev-parse HEAD
+bazel build //:sha256
+bazel test //:vectors
+```
+
+For incremental proof development:
+
+```sh
+bazel run //:sha256.dev
+bazel run //:sha256.dev -- --only rotr
+bazel run //:sha256.dev -- --only read_word
+bazel run //:sha256.tests.dev
+```
+
+The `.dev` targets provide incremental feedback. A successful normal
+build is required to check the complete crate.
+
+These commands are the intended workflow and have not yet been validated
+for this project.
+
+## Roadmap
+
+### v0.1 — Verified SHA-256 compression function
+
+- Check the complete mathematical specification.
+- Prove the message schedule and 64-round compression function.
+- Prove big-endian digest serialization.
+- Test explicitly padded single-block and multi-block messages.
+- Document proof failures caused by deliberate implementation mutations.
+
+This milestone covers compression and serialization. Padding arbitrary
+messages remains part of the next milestone.
+
+### v0.2 — Verified one-shot hashing
+
+- Prove padding and complete-message processing.
+- Provide the public `digest` function.
+- Build a separately verified consumer.
+- Run published SHA-256 known-answer tests, including the
+  [NIST byte-oriented test vectors](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing).
+
+### v0.3 — Verified streaming
+
+- Provide `Sha256::new`, `update` and `finalize`.
+- Prove equivalence to hashing the concatenated message.
+- Test arbitrary chunk boundaries and empty updates.
+
+A future SHA-NI implementation could target the same specification if
+Rattle exposes suitable verified intrinsics.
+
+## Verification scope and trusted base
+
+The intended theorem concerns functional correctness with respect to
+the mathematical specification in this repository.
+
+The correspondence between that specification and FIPS 180-4 requires
+human review. Known-answer tests provide additional independent evidence.
+
+Rattle proves contracts about its intermediate representation, MIR.
+Its verified backend provides guarantees for qualifying whole-program
+builds under the upstream threat model. A library build alone does not
+establish an executable-level guarantee.
+
+The trusted base includes:
+
+- The specification and the interpretation of its contracts.
+- AnTT's kernel, elaborator, cache and compiler interface.
+- Rattle's front end, MIR semantics and theorem statements.
+- The compiler bootstrap, compiler executable and driver.
+- The standard library contracts.
+- The build system, build rules and caches.
+- The x86-64 and Linux machine models and their environmental assumptions.
+
+The upstream build machinery already assumes SHA-256 collision resistance
+for parts of its cache and source identification.
+
+Verified programs can still abort because of resource exhaustion,
+including stack overflow.
+
+See Rattle's [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)
+and [detailed assumptions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL_DETAILS.md).
+
+## Security
+
+This is an experimental research project built on a research-preview
+toolchain.
+
+The project makes no claims about collision resistance, preimage
+resistance, constant-time execution, side-channel protection or
+official FIPS validation.
+
+Do not rely on this implementation for production security.
+
+## License
+
+[Apache License 2.0](LICENSE).
+
+This is an independent project. It is not affiliated with or endorsed
+by Anthropic.
