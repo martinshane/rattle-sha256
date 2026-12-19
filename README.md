@@ -14,10 +14,12 @@ supplied in arbitrary chunks.
 > Checked with Rattle built from upstream rev `3237c149`. The streaming
 > API (`new`/`update`/`finalize`) is not implemented yet.
 >
-> "Proven" here means the library's theorem checks: Rattle's contracts
-> hold for the compiled intermediate representation (MIR). A whole-program
-> verdict needs a proved executable that uses the library; that comes with
-> the planned `check/` consumer.
+> "Proven" for the library means its theorem checks: Rattle's contracts
+> hold for the compiled intermediate representation (MIR). The `check/`
+> consumer goes further: it is a proved executable with an unconditional
+> whole-program verdict (no axioms, no foreign code) whose contract says
+> the bytes it writes to stdout are the lowercase hex of `specs.sha256` of
+> the bytes it read, plus a line feed. See [check/TRUST.md](check/TRUST.md).
 
 ## Current progress
 
@@ -31,11 +33,12 @@ supplied in arbitrary chunks.
 | Compression rounds and feed-forward | Proven (`round_step`, `work`, `feed_forward`) |
 | Compression function | Proven (`compress`, public) |
 | Tests | 16 of 16 pass: NIST's worked examples for `compress` (incl. the two-block intermediate state), padding boundaries, and one-shot digests of the empty string, `abc`, the 448-bit and 896-bit NIST messages and one million `a`s |
-| Mutation tests | 16 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
+| Mutation tests | 21 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
 | Padding (§5.1.1) | Proven (`padded_len`, `pad_tail`) |
 | Digest serialization | Proven (`encode`) |
 | Complete-message block processing | Proven (`absorb_blocks`, `finish_blocks`), plus the concatenation lemma `blocks_extend` |
 | One-shot hashing | Proven (`digest`, public): `result ≡ specs.sha256 input.now` |
+| Consumer executable (`check/`) | Proven, whole-program verdict with no axioms or foreign code: stdout = hex of `specs.sha256 stdin` + LF (exit 0), exit 2 for input of 2^61 bytes or more, exit 1 on an I/O error. Runtime output matches Python's `hashlib` on 11 inputs (`check/verify.py`) |
 | Streaming hashing | Mathematical model written; not implemented |
 | Streaming equivalence theorem | Planned |
 

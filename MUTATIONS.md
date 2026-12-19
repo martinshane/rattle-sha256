@@ -94,3 +94,15 @@ implementation produced a successful build with status 0.
 These experiments check that the stated contracts detect these specific
 changes. They provide no independent proof that the specification
 correctly transcribes FIPS 180-4.
+
+## `check/` consumer executable (session 5)
+
+| # | Mutation (in `check/src/main.rt`) | Rejected by |
+|---|---|---|
+| 17 | hex digit `87u8 + n` → `88u8 + n` | `digit` return goal (`result ≡ specs.digit n`) |
+| 18 | final line feed `out.push(10)` → `out.push(13)` | `hex_line-returns` proof (check/proofs/Lib.antt) |
+| 19 | `main`'s contract: success status 0 → 1 | `main-returns` proof: the write path really returns 0 |
+| 20 | nibble order swapped (low nibble printed first) | `hex_line-loop-byte-preserved` loop-invariant proof |
+| 21 | length guard `>=` 2^61 → `>` 2^61 | `answer`: the call to `digest` no longer meets its `length < 2^61` requirement |
+
+All five mutated builds exited with status 1; the restored build exited 0.
