@@ -1,14 +1,15 @@
 -- SPDX-License-Identifier: Apache-2.0
 
--- The schedule prefix and the eight working variables.
+-- The schedule prefix, working variables and remaining message blocks.
 
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌-◌, ◌≤◌
-from Rattle.sha256.crate.given use message_schedule-given, work-given
+from Rattle.sha256.crate.given use
+    absorb_blocks-given, message_schedule-given, work-given
 use Rattle.sha256.specs as specs
-from native.List use take
+from native.List use length, take
 from std.Path use ◌≡◌
 
 -- After i iterations, exactly the first i words have their specified values.
@@ -27,4 +28,13 @@ work = record {
       (now.i ≤ 64)
       × (now.v ≡ specs.steps now.args.initial now.args.ws.now now.i);
   loop-i-measure = λ now. 64 - now.i;
+}
+
+-- Processing the remaining complete blocks gives the original result.
+abbrev pub absorb_blocks {𝓁} : absorb_blocks-given {𝓁, _}
+absorb_blocks = record {
+  parts = λ now.
+      specs.blocks now.state now.rest.now
+          ≡ specs.blocks now.args.initial now.args.input.now;
+  parts-measure = λ now. length now.rest;
 }

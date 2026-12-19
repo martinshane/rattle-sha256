@@ -19,6 +19,13 @@ Command for every row: `bazel build //:sha256`, with upstream's default
 | 7 | `second_sum`: majority `(a & b) ^ (a & c) ^ (b & c)` → `(a & b) ^ (a & c) \| (b & c)` | build fails | `second_sum`, goal `returns`: `result ≡ temp2 a b c` |
 | 8 | `feed_forward`: `h.wrapping_add(hh)` → `h.wrapping_add(gg)` | build fails | the explicit `feed_forward-returns` proof (`proofs/Lib.antt:138`): expected `element-v-8`, found `element-v-7` |
 | 9 | `work`: round input `K[i] + W[i]` → `K[i] + W[i] + 1` | build fails | `work`, goal `loop-i-preserved` (the 64-round invariant) |
+| 10 | `pad_tail`: marker byte `0x80` → `0x81` | build fails | `pad_tail`, goal `returns`: `out.new ≡ tail.now ++ specs.suffix n` |
+| 11 | `pad_tail`: zero count `(119 - n % 64) % 64` → `(120 - n % 64) % 64` | build fails | `pad_tail`, goal `copy_from_slice-3-allowed` (the length field no longer fits its slot) |
+| 12 | `pad_tail`: bit length `8 * n` → `8 * n + 1` | build fails | `pad_tail`, goal `returns` |
+| 13 | `padded_len`: one-block threshold `n % 64 < 56` → `< 57` | build fails | `padded_len`, goal `returns-then-n-lt57-clause-size` |
+| 14 | `encode`: swap the byte groups of words 6 and 7 | build fails | `encode`, goal `returns`: `result ≡ specs.encode state.now` |
+| 15 | `absorb_blocks`: loop guard `rest.len() >= 64` → `> 64` | build fails | `absorb_blocks`, goal `returns`: `result ≡ specs.blocks initial input.now` |
+| 16 | `digest`: tail offset `n / 64 * 64` → `n / 64 * 64 + 1` | build fails | `digest`, goals `split_at-tail-requires`, `finish_blocks-finished-requires-clause-remainder` and `returns` |
 
 ## Compiler messages
 

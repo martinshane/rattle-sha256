@@ -5,20 +5,27 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Prim.Native.Nat use
+    min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
 pub from Rattle.core.specs.Lemmas.Auto use with_powers as default_tactic
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, written_next
+from Rattle.core.specs.Sequences.Slice.Nested use flattened, rows
 from Rattle.sha256.crate.needs use feed_forward-returns-goal
 from Rattle.sha256.specs use
-    add32, compress, k_matches, message_schedule, next, read_word, round,
-    steps, word
-from Rattle.sha256.types use K
+    add32, big_endian, blocks, compress, encode, iv, iv_matches, k_matches,
+    message_schedule, next, pad, pending, read_word, round, sha256,
+    steps, suffix, word, zeros
+from Rattle.sha256.types use IV, K
 from native.Bool use ltb
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or-take, length, take_of_length-le
+    drop, drop-append_of_le, drop-drop, drop-take, drop_of_length-le,
+    get_elem?, get_elem?-eq-get_or, get_or-take, length, length-append,
+    length-drop, length-replicate, lengths, replicate, take,
+    take-append_of_le, take-take, take_of_length-le
+from native.Nat use div-add-mod', min-eq_left
 from native.Numerals use add-one
 from std.Bool use cond
-from std.List use List, [], zip_with, ◌++◌, ◌∷◌
+from std.List use List, [], flat_map, foldl, zip_with, ◌++◌, ◌∷◌
 from std.Option use some
 from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
 
@@ -149,3 +156,150 @@ compress_eq _ _ = refl
 
 pub ruleset compress-default_tactic =
     (default_tactic, compress_eq)
+
+-- ---- FIPS 180-4 §5.1.1. Padding
+
+pub suffix_length : (n : ℕ)
+    → length (suffix n) ≡ 1 + zeros n + 8
+suffix_length n =
+    let marker : List ℕ = [ 128 ] in
+    let gap : List ℕ = replicate (zeros n) 0 in
+    let bits = big_endian 8 (8 * n) in
+    let bits_length : length bits ≡ 8 = refl in
+    omega only (length-append (marker ++ gap) bits,
+        length-append marker gap, length-replicate (zeros n) zero,
+        bits_length)
+
+pub pad_aligned : (xs : List ℕ)
+    → length (pad xs) % 64 ≡ 0
+pad_aligned xs =
+    omega only (length-append xs (suffix (length xs)),
+        suffix_length (length xs))
+
+pub pending_length : (xs : List ℕ)
+    → length (pending xs) ≡ length xs % 64
+pending_length xs =
+    omega only (length-drop (length xs / 64 * 64) xs,
+        div-add-mod' (length xs) 64)
+
+-- The two cases of the final-block size.
+pub one_final_block : (n : ℕ)
+    → n % 64 < 56
+    → n % 64 + 1 + zeros n + 8 ≡ 64
+one_final_block n short = omega only short
+
+pub two_final_blocks : (n : ℕ)
+    → 56 ≤ n % 64
+    → n % 64 + 1 + zeros n + 8 ≡ 128
+two_final_blocks n long = omega only long
+
+pub ruleset padded_len-default_tactic =
+    (default_tactic, one_final_block, two_final_blocks)
+
+-- ---- FIPS 180-4 §6.2.2. Digest serialization
+
+pub encode_eight : (xs : List ℕ) → length xs ≡ 8
+    → encode xs ≡ flattened [
+        big_endian 4 (word xs 0), big_endian 4 (word xs 1),
+        big_endian 4 (word xs 2), big_endian 4 (word xs 3),
+        big_endian 4 (word xs 4), big_endian 4 (word xs 5),
+        big_endian 4 (word xs 6), big_endian 4 (word xs 7)
+    ]
+unfolding flat_map
+encode_eight xs len = λ t. encode (eight xs len t)
+
+pub ruleset flatten_digest-default_tactic =
+    (default_tactic, take_of_length-le)
+
+pub ruleset encode-default_tactic =
+    (default_tactic, word_is, encode_eight)
+
+-- ---- Processing complete blocks
+
+-- Expose the fold only after choosing the exact number of complete blocks.
+counted : (h xs : List ℕ) (n : ℕ)
+    → length xs / 64 ≡ n
+    → blocks h xs ≡ foldl compress h (rows 64 n (take (n * 64) xs))
+unfolding blocks
+counted h xs n eq =
+    ap (λ k. foldl compress h (rows 64 k (take (k * 64) xs))) eq
+
+pub blocks_short : (h xs : List ℕ)
+    → length xs < 64
+    → blocks h xs ≡ h
+blocks_short h xs small = counted h xs 0 (omega only small)
+
+-- Processing one complete block and then the remainder gives the same fold.
+pub blocks_step : (h xs : List ℕ)
+    → 64 ≤ length xs
+    → blocks h xs ≡ blocks (compress h (take 64 xs)) (drop 64 xs)
+blocks_step h xs full =
+    let ys = drop 64 xs in
+    let n = length ys / 64 in
+    let m = suc n * 64 in
+    let small : min 64 m ≡ 64 = min-eq_left {n = 64} {m = m} (omega only) in
+    let sub : m - 64 ≡ n * 64 = omega only in
+    let front : take 64 (take m xs) ≡ take 64 xs =
+        take-take 64 m xs ∙ ap (λ (k : ℕ). take k xs) small in
+    let rest : drop 64 (take m xs) ≡ take (n * 64) ys =
+        drop-take 64 m xs ∙ ap (λ (k : ℕ). take k ys) sub in
+    counted h xs (suc n) (omega only (full, length-drop 64 xs))
+    ∙ (λ i. foldl compress (compress h (front i)) (rows 64 n (rest i)))
+    ∙ sym (counted (compress h (take 64 xs)) ys n refl)
+
+pub ruleset absorb_blocks-default_tactic =
+    (default_tactic, blocks_short, blocks_step)
+
+-- ---- Concatenation
+
+-- Consume all complete blocks of xs before appending ys to its remainder.
+extend_aux : (n : ℕ) (h xs ys : List ℕ)
+    → length xs / 64 ≡ n
+    → blocks h (xs ++ ys)
+        ≡ blocks (blocks h xs) (drop (n * 64) xs ++ ys)
+extend_aux zero h xs ys count =
+    ap (λ a. blocks a (xs ++ ys))
+        (sym (blocks_short h xs (omega only count)))
+extend_aux (suc n) h xs ys count =
+    let full : 64 ≤ length xs = omega only count in
+    let a = compress h (take 64 xs) in
+    let tail = drop 64 xs in
+    let same : drop (n * 64) tail ≡ drop (suc n * 64) xs =
+        drop-drop (n * 64) 64 xs
+        ∙ ap (λ (k : ℕ). drop k xs) (omega only) in
+    blocks_step h (xs ++ ys) (omega only (full, length-append xs ys))
+    ∙ (λ i. blocks (compress h (take-append_of_le 64 xs ys full i))
+        (drop-append_of_le 64 xs ys full i))
+    ∙ extend_aux n a tail ys (omega only (count, length-drop 64 xs))
+    ∙ (λ i. blocks (sym (blocks_step h xs full) i) (same i ++ ys))
+
+pub blocks_extend : (h xs ys : List ℕ)
+    → blocks h (xs ++ ys)
+        ≡ blocks (blocks h xs) (pending xs ++ ys)
+blocks_extend h xs ys = extend_aux (length xs / 64) h xs ys refl
+
+pub blocks_append : (h xs ys : List ℕ)
+    → length xs % 64 ≡ 0
+    → blocks h (xs ++ ys) ≡ blocks (blocks h xs) ys
+blocks_append h xs ys aligned =
+    let empty : pending xs ≡ [] =
+        drop_of_length-le xs {i = length xs / 64 * 64}
+            (omega only (aligned, div-add-mod' (length xs) 64)) in
+    blocks_extend h xs ys
+    ∙ ap (λ zs. blocks (blocks h xs) (zs ++ ys)) empty
+
+-- ---- The complete digest
+
+-- The initial state is the implementation's checked IV. Only the pending
+-- bytes and the suffix still need to be processed after the first fold.
+pub sha256_split : (xs : List ℕ)
+    → sha256 xs
+        ≡ encode (blocks (blocks IV xs) (pending xs ++ suffix (length xs)))
+unfolding sha256
+sha256_split xs =
+    ap encode (blocks_extend iv xs (suffix (length xs)))
+    ∙ ap (λ h. encode (blocks (blocks h xs) (pending xs ++ suffix (length xs))))
+        (sym iv_matches)
+
+pub ruleset digest-default_tactic =
+    (default_tactic, pending_length, sha256_split)

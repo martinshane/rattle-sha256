@@ -324,3 +324,200 @@ fn compress_two_blocks() {
         0xa33c_e459, 0x64ff_2167, 0xf6ec_edd4, 0x19db_06c1,
     ]);
 }
+
+// ---- FIPS 180-4 §5.1.1. Padding.
+
+/// Number of bytes occupied by the final one or two blocks.
+#[total]
+#[inline(always)]
+fn padded_len(n: usize) -> usize
+    ensures size { result ≡ n % 64 + 1 + specs.zeros n + 8 }
+    ensures bound { result ≤ 128 }
+    ensures aligned { result % 64 ≡ 0 }
+{
+    if n % 64 < 56 {
+        return 64;
+    }
+    128
+}
+
+/// Write the remaining message bytes and the complete padding suffix.
+///
+/// n is the length of the original message in bytes.
+#[total]
+fn pad_tail(out: &mut [u8], tail: &[u8], n: usize)
+    requires bound { n < 2 ^ 61 }
+    requires size { length out.old ≡ length tail.now + 1 + specs.zeros n + 8 }
+    ensures { out.new ≡ tail.now ++ specs.suffix n }
+{
+    let zeros = (119usize - n % 64) % 64;
+    let bits = (8u64 * (n as u64)).to_be_bytes();
+
+    let (prefix, suffix) = out.split_at_mut(tail.len());
+    let (before_length, length_field) = suffix.split_at_mut(1 + zeros);
+    let (marker, gap) = before_length.split_at_mut(1);
+
+    prefix.copy_from_slice(tail);
+    marker.copy_from_slice(&[0x80u8]);
+    core::slice::fill_bytes(gap, 0);
+    length_field.copy_from_slice(&bits);
+}
+
+// ---- FIPS 180-4 §6.2.2. Digest serialization.
+
+ghost { from Rattle.core.specs.Sequences.Slice.Nested use flattened };
+
+/// Concatenate eight four-byte arrays in their original order.
+#[total]
+#[inline(always)]
+fn flatten_digest(parts: &[[u8; 4]; 8]) -> [u8; 32]
+    ensures { result ≡ flattened parts.now }
+{
+    let bytes = parts.as_slice().as_flattened();
+    copy_chunk_at(bytes, 0)
+}
+
+/// Serialize the eight chaining words, most significant byte first.
+#[total]
+fn encode(state: &[u32; 8]) -> [u8; 32]
+    ensures { result ≡ specs.encode state.now }
+{
+    let parts = [
+        state[0].to_be_bytes(),
+        state[1].to_be_bytes(),
+        state[2].to_be_bytes(),
+        state[3].to_be_bytes(),
+        state[4].to_be_bytes(),
+        state[5].to_be_bytes(),
+        state[6].to_be_bytes(),
+        state[7].to_be_bytes(),
+    ];
+
+    flatten_digest(&parts)
+}
+
+// ---- Complete messages.
+
+/// Process every complete block, leaving any partial block to the caller.
+#[total]
+fn absorb_blocks(initial: [u32; 8], input: &[u8]) -> [u32; 8]
+    ensures { result ≡ specs.blocks initial input.now }
+{
+    let mut state = initial;
+    let mut rest = input;
+
+    'parts: while rest.len() >= 64 {
+        let block: [u8; 64] = copy_chunk_at(rest, 0);
+        compress(&mut state, &block);
+        rest = rest.split_at(64).1;
+    }
+
+    state
+}
+
+/// Process the remaining bytes and their padding.
+#[total]
+fn finish_blocks(initial: [u32; 8], tail: &[u8], n: usize) -> [u32; 8]
+    requires bound { n < 2 ^ 61 }
+    requires remainder { length tail.now ≡ n % 64 }
+    ensures { result ≡ specs.blocks initial (tail.now ++ specs.suffix n) }
+{
+    let mut buffer = [0u8; 128];
+    let used = padded_len(n);
+    let (last, _) = buffer.as_mut_slice().split_at_mut(used);
+
+    pad_tail(last, tail, n);
+    absorb_blocks(initial, last)
+}
+
+/// Compute the SHA-256 digest of a byte string.
+///
+/// FIPS 180-4 limits the original message to fewer than 2^64 bits.
+#[total]
+pub fn digest(input: &[u8]) -> [u8; 32]
+    requires { length input.now < 2 ^ 61 }
+    ensures { result ≡ specs.sha256 input.now }
+{
+    let n = input.len();
+    let state = absorb_blocks(IV, input);
+    let tail = input.split_at(n / 64 * 64).1;
+    let finished = finish_blocks(state, tail, n);
+
+    encode(&finished)
+}
+
+// ---- Padding boundaries.
+
+#[test]
+fn padding_boundaries() {
+    assert_eq!(padded_len(0), 64usize);
+    assert_eq!(padded_len(55), 64usize);
+    assert_eq!(padded_len(56), 128usize);
+    assert_eq!(padded_len(63), 128usize);
+    assert_eq!(padded_len(64), 64usize);
+    assert_eq!(padded_len(119), 64usize);
+    assert_eq!(padded_len(120), 128usize);
+}
+
+// ---- Complete SHA-256 known-answer tests.
+
+#[test]
+fn digest_empty() {
+    assert_eq!(digest(b""), [
+        0xe3u8, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14,
+        0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24,
+        0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c,
+        0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
+    ]);
+}
+
+#[test]
+fn digest_abc() {
+    assert_eq!(digest(b"abc"), [
+        0xbau8, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+        0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+        0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+    ]);
+}
+
+#[test]
+fn digest_448_bits() {
+    let input: &[u8] =
+        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+
+    assert_eq!(digest(input), [
+        0x24u8, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8,
+        0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39,
+        0xa3, 0x3c, 0xe4, 0x59, 0x64, 0xff, 0x21, 0x67,
+        0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1,
+    ]);
+}
+
+#[test]
+fn digest_896_bits() {
+    let input: &[u8] =
+        b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+
+    assert_eq!(digest(input), [
+        0xcfu8, 0x5b, 0x16, 0xa7, 0x78, 0xaf, 0x83, 0x80,
+        0x03, 0x6c, 0xe5, 0x9e, 0x7b, 0x04, 0x92, 0x37,
+        0x0b, 0x24, 0x9b, 0x11, 0xe8, 0xf0, 0x7a, 0x51,
+        0xaf, 0xac, 0x45, 0x03, 0x7a, 0xfe, 0xe9, 0xd1,
+    ]);
+}
+
+#[cfg(test)]
+static MILLION_A: [u8; 1_000_000] = [0x61; 1_000_000];
+
+#[test]
+fn digest_million_a() {
+    let input: &[u8] = &MILLION_A;
+
+    assert_eq!(digest(input), [
+        0xcdu8, 0xc7, 0x6e, 0x5c, 0x99, 0x14, 0xfb, 0x92,
+        0x81, 0xa1, 0xc7, 0xe2, 0x84, 0xd7, 0x3e, 0x67,
+        0xf1, 0x80, 0x9a, 0x48, 0xa4, 0x97, 0x20, 0x0e,
+        0x04, 0x6d, 0x39, 0xcc, 0xc7, 0x11, 0x2c, 0xd0,
+    ]);
+}

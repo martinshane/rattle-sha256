@@ -7,12 +7,12 @@ The goal is to prove that the scalar implementation computes the SHA-256
 digest specified by FIPS 180-4 for every supported input, including messages
 supplied in arbitrary chunks.
 
-> **Status — early development.** The SHA-256 compression function is
-> proven: `compress` updates any chaining state exactly as FIPS 180-4
-> §6.2.2 specifies, for every 64-byte block, checked with Rattle built
-> from upstream rev `3237c149`. Padding, digest serialization and the
-> one-shot/streaming API are not implemented yet, so there is no
-> `digest` function yet.
+> **Status — early development.** One-shot SHA-256 is proven:
+> `digest(input)` returns exactly the FIPS 180-4 SHA-256 digest of
+> `input` (as defined in `specs/Lib.antt`) for every byte string shorter
+> than 2^61 bytes, including padding and big-endian serialization.
+> Checked with Rattle built from upstream rev `3237c149`. The streaming
+> API (`new`/`update`/`finalize`) is not implemented yet.
 >
 > "Proven" here means the library's theorem checks: Rattle's contracts
 > hold for the compiled intermediate representation (MIR). A whole-program
@@ -23,18 +23,20 @@ supplied in arbitrary chunks.
 
 | Component | Status |
 |---|---|
-| Mathematical specification | Written, accepted by the checker; the compression part is used by proven code, padding/digest/streaming parts not yet |
+| Mathematical specification | Written, accepted by the checker; everything except the streaming model is used by proven code |
 | Initial hash and round constants | Proven equal to the specification's tables (`iv_matches`, `k_matches`) |
 | 32-bit rotation | Proven (`rotr`) |
 | Big-endian word parsing | Proven (`read_word`) |
 | Message schedule (64 words) | Proven (`message_schedule`, `schedule_word`, `next_word`) |
 | Compression rounds and feed-forward | Proven (`round_step`, `work`, `feed_forward`) |
 | Compression function | Proven (`compress`, public) |
-| Tests | 10 of 10 pass, including NIST's worked examples (`abc`, and the two-block message with its intermediate state) and the empty message |
-| Mutation tests | 9 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
-| Padding and digest serialization | Specified |
-| One-shot hashing | Planned |
-| Streaming hashing | Mathematical model written |
+| Tests | 16 of 16 pass: NIST's worked examples for `compress` (incl. the two-block intermediate state), padding boundaries, and one-shot digests of the empty string, `abc`, the 448-bit and 896-bit NIST messages and one million `a`s |
+| Mutation tests | 16 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
+| Padding (§5.1.1) | Proven (`padded_len`, `pad_tail`) |
+| Digest serialization | Proven (`encode`) |
+| Complete-message block processing | Proven (`absorb_blocks`, `finish_blocks`), plus the concatenation lemma `blocks_extend` |
+| One-shot hashing | Proven (`digest`, public): `result ≡ specs.sha256 input.now` |
+| Streaming hashing | Mathematical model written; not implemented |
 | Streaming equivalence theorem | Planned |
 
 ## Specification
@@ -65,11 +67,18 @@ The supported message domain consists of byte strings shorter than
 Messages requiring a fractional final byte are outside the scope of this
 library.
 
-## Planned API
+## API
+
+Available now:
 
 ```rust
+pub fn compress(state: &mut [u32; 8], block: &[u8; 64])
 pub fn digest(input: &[u8]) -> [u8; 32]
+```
 
+Planned:
+
+```rust
 impl Sha256 {
     pub fn new() -> Sha256
     pub fn update(&mut self, chunk: &[u8])
@@ -77,7 +86,7 @@ impl Sha256 {
 }
 ```
 
-The intended one-shot contract is:
+The one-shot contract, which the build checks, is:
 
 ```rust
 #[total]
