@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! SHA-256 primitives for the scalar implementation.
+//! Scalar SHA-256 for complete messages and incremental updates.
 
 #![targets("x86_64-linux")]
 
+use core::marker::Model;
 use core::slice::copy_chunk_at;
 
 /// FIPS 180-4 §5.3.3. Initial chaining words.
@@ -520,4 +521,243 @@ fn digest_million_a() {
         0xf1, 0x80, 0x9a, 0x48, 0xa4, 0x97, 0x20, 0x0e,
         0x04, 0x6d, 0x39, 0xcc, 0xc7, 0x11, 0x2c, 0xd0,
     ]);
+}
+
+// ---- Incremental SHA-256.
+
+/// A SHA-256 computation in progress.
+///
+/// The chaining state accounts for every complete block received.
+/// The first count % 64 bytes of buf hold the remaining message bytes.
+#[derive(Drop)]
+#[total]
+pub struct Sha256 {
+    count: usize,
+    state: [u32; 8],
+    buf: [u8; 64],
+
+    ghost fits: { count < 2 ^ 61 },
+}
+
+impl Model for Sha256 {
+    ghost Value = { specs.State };
+
+    ghost Sha256 = {
+        λ count state buf.
+            (count, state, take (count % 64) buf)
+    };
+}
+
+/// Put two consecutive slices at the start of a block.
+#[total]
+#[inline(always)]
+fn pack(a: &[u8], b: &[u8]) -> [u8; 64]
+    requires { length a.now + length b.now ≤ 64 }
+    ensures {
+        take (length a.now + length b.now) result ≡ a.now ++ b.now
+    }
+{
+    let mut out = [0u8; 64];
+    let used = a.len() + b.len();
+    let (live, _) = out.as_mut_slice().split_at_mut(used);
+    let (first, second) = live.split_at_mut(a.len());
+
+    first.copy_from_slice(a);
+    second.copy_from_slice(b);
+
+    out
+}
+
+/// Specialize pack to the case where the two slices fill a block.
+#[total]
+#[inline(always)]
+fn full_block(a: &[u8], b: &[u8]) -> [u8; 64]
+    requires { length a.now + length b.now ≡ 64 }
+    ensures { result ≡ a.now ++ b.now }
+{
+    pack(a, b)
+}
+
+/// Incorporate one chunk into an existing computation.
+///
+/// At most one complete block straddles the old buffer and the new chunk.
+/// Subsequent complete blocks can be read directly from the chunk.
+#[total]
+fn updated(
+    n: usize,
+    initial: [u32; 8],
+    live: &[u8],
+    chunk: &[u8],
+) -> Sha256
+    requires bound { n + length chunk.now < 2 ^ 61 }
+    requires remainder { length live.now ≡ n % 64 }
+    ensures value {
+        result ≡ specs.advance (n, initial, live.now) chunk.now
+    }
+    ensures size { result.0 ≡ n + length chunk.now }
+{
+    let count = n + chunk.len();
+    let room = 64 - live.len();
+
+    if chunk.len() < room {
+        return Sha256 {
+            count,
+            state: initial,
+            buf: pack(live, chunk),
+        };
+    }
+
+    let (head, rest) = chunk.split_at(room);
+    let block = full_block(live, head);
+    let mut state = initial;
+    compress(&mut state, &block);
+
+    let finished = absorb_blocks(state, rest);
+    let tail = rest.split_at(rest.len() / 64 * 64).1;
+
+    Sha256 {
+        count,
+        state: finished,
+        buf: pack(b"", tail),
+    }
+}
+
+impl Sha256 {
+    /// Begin hashing an empty message.
+    #[total]
+    pub fn new() -> Sha256
+        ensures value { result ≡ specs.absorbed [] }
+        ensures size { result.0 ≡ 0 }
+    {
+        Sha256 {
+            count: 0,
+            state: IV,
+            buf: [0u8; 64],
+        }
+    }
+
+    /// Append a chunk of message bytes.
+    ///
+    /// Empty chunks are allowed. The total message length must remain
+    /// below 2^61 bytes.
+    #[total]
+    pub fn update(&mut self, chunk: &[u8])
+        requires { self.old.0 + length chunk.now < 2 ^ 61 }
+        ensures value { self.new ≡ specs.advance self.old chunk.now }
+        ensures size { self.new.0 ≡ self.old.0 + length chunk.now }
+    {
+        let used = self.count % 64;
+        let live = self.buf.as_slice().split_at(used).0;
+        let next = updated(self.count, self.state, live, chunk);
+
+        *self = next;
+    }
+
+    /// Apply the final padding and return the digest.
+    ///
+    /// Consumes the computation.
+    #[total]
+    pub fn finalize(self) -> [u8; 32]
+        ensures { result ≡ specs.finish self }
+    {
+        let used = self.count % 64;
+        let tail = self.buf.as_slice().split_at(used).0;
+        let finished = finish_blocks(self.state, tail, self.count);
+
+        encode(&finished)
+    }
+}
+
+// ---- Streaming equivalence.
+
+/// A verified client of the streaming API, for every legal split.
+#[cfg(test)]
+#[total]
+fn split_digest(input: &[u8], i: usize) -> [u8; 32]
+    requires bound { length input.now < 2 ^ 61 }
+    requires inside { i ≤ length input.now }
+    ensures { result ≡ specs.sha256 input.now }
+{
+    let (first, second) = input.split_at(i);
+    let mut h = Sha256::new();
+
+    h.update(first);
+    h.update(second);
+
+    h.finalize()
+}
+
+/// Check both empty chunks and every interior split.
+#[cfg(test)]
+fn all_splits(input: &[u8])
+    requires { length input.now < 2 ^ 61 }
+{
+    let expected = digest(input);
+    let mut i = 0usize;
+
+    'splits: while i <= input.len() {
+        assert_eq!(split_digest(input, i), expected);
+        i += 1;
+    }
+}
+
+#[test]
+fn stream_empty() {
+    let h = Sha256::new();
+    assert_eq!(h.finalize(), digest(b""));
+
+    all_splits(b"");
+}
+
+#[test]
+fn stream_abc() {
+    all_splits(b"abc");
+}
+
+#[test]
+fn stream_448_bits() {
+    all_splits(
+        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    );
+}
+
+#[test]
+fn stream_896_bits() {
+    all_splits(
+        b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+    );
+}
+
+/// Distinguishable bytes on both sides of several block boundaries.
+#[test]
+fn stream_block_boundaries() {
+    let mut input = [0u8; 193];
+
+    input[0] = 1;
+    input[62] = 2;
+    input[63] = 3;
+    input[64] = 4;
+    input[126] = 5;
+    input[127] = 6;
+    input[128] = 7;
+    input[191] = 8;
+    input[192] = 9;
+
+    all_splits(input.as_slice());
+}
+
+#[test]
+fn stream_million_a() {
+    let mut rest: &[u8] = &MILLION_A;
+    let expected = digest(rest);
+    let mut h = Sha256::new();
+
+    'pieces: while rest.len() >= 1000 {
+        let (chunk, tail) = rest.split_at(1000);
+        h.update(chunk);
+        rest = tail;
+    }
+
+    assert_eq!(rest.len(), 0usize);
+    assert_eq!(h.finalize(), expected);
 }

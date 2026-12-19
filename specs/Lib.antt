@@ -8,6 +8,8 @@
 -- The word operations, Boolean functions and round are shared with Rattle's
 -- semantics of SHA-256. Bytes and words are represented by native ℕ.
 
+pub mod Lemmas
+
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
 pub from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from Rattle.core.specs.Sequences.Slice.Nested use rows
@@ -98,8 +100,8 @@ read_word block i = of_big_endian (take 4 (drop (4 * i) block))
 -- ---- Compression
 
 -- §6.2.2, step 1. The first n words of the message schedule.
--- The first sixteen words come from the block. Each later word uses the
--- words 2, 7, 15 and 16 positions before it, in that order.
+-- Each later word uses the words 2, 7, 15 and 16 positions before it,
+-- in that order.
 
 unfoldable pub message_schedule : List ℕ → ℕ → List ℕ
 message_schedule block zero = []

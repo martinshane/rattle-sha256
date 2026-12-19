@@ -11,8 +11,9 @@ supplied in arbitrary chunks.
 > `digest(input)` returns exactly the FIPS 180-4 SHA-256 digest of
 > `input` (as defined in `specs/Lib.antt`) for every byte string shorter
 > than 2^61 bytes, including padding and big-endian serialization.
-> Checked with Rattle built from upstream rev `3237c149`. The streaming
-> API (`new`/`update`/`finalize`) is not implemented yet.
+> The streaming API (`Sha256::new`/`update`/`finalize`) is proven too, and
+> an exported theorem says streaming equals one-shot for ANY split of the
+> input into chunks. Checked with Rattle built from upstream rev `3237c149`.
 >
 > "Proven" for the library means its theorem checks: Rattle's contracts
 > hold for the compiled intermediate representation (MIR). The `check/`
@@ -32,15 +33,15 @@ supplied in arbitrary chunks.
 | Message schedule (64 words) | Proven (`message_schedule`, `schedule_word`, `next_word`) |
 | Compression rounds and feed-forward | Proven (`round_step`, `work`, `feed_forward`) |
 | Compression function | Proven (`compress`, public) |
-| Tests | 16 of 16 pass: NIST's worked examples for `compress` (incl. the two-block intermediate state), padding boundaries, and one-shot digests of the empty string, `abc`, the 448-bit and 896-bit NIST messages and one million `a`s |
-| Mutation tests | 21 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
+| Tests | 22 of 22 pass: NIST's worked examples for `compress` (incl. the two-block intermediate state), padding boundaries, and one-shot digests of the empty string, `abc`, the 448-bit and 896-bit NIST messages and one million `a`s; streaming at every split point of `abc`, the 448- and 896-bit messages and block boundaries, and one million `a`s in 1,000-byte chunks |
+| Mutation tests | 32 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
 | Padding (§5.1.1) | Proven (`padded_len`, `pad_tail`) |
 | Digest serialization | Proven (`encode`) |
 | Complete-message block processing | Proven (`absorb_blocks`, `finish_blocks`), plus the concatenation lemma `blocks_extend` |
 | One-shot hashing | Proven (`digest`, public): `result ≡ specs.sha256 input.now` |
 | Consumer executable (`check/`) | Proven, whole-program verdict with no axioms or foreign code: stdout = hex of `specs.sha256 stdin` + LF (exit 0), exit 2 for input of 2^61 bytes or more, exit 1 on an I/O error. Runtime output matches Python's `hashlib` on 11 inputs (`check/verify.py`) |
-| Streaming hashing | Mathematical model written; not implemented |
-| Streaming equivalence theorem | Planned |
+| Streaming hashing | Proven (`Sha256::new` ≡ `absorbed []`, `update` ≡ `advance`, `finalize` ≡ `finish`; total length < 2^61 enforced by a requirement on `update`) |
+| Streaming equivalence theorem | Proven and exported: `streaming : finish (foldl advance (absorbed []) chunks) ≡ sha256 (flatten chunks)` for every chunk list, importable as `Rattle.sha256.specs.Lemmas.Streaming` |
 
 ## Specification
 

@@ -106,3 +106,21 @@ correctly transcribes FIPS 180-4.
 | 21 | length guard `>=` 2^61 → `>` 2^61 | `answer`: the call to `digest` no longer meets its `length < 2^61` requirement |
 
 All five mutated builds exited with status 1; the restored build exited 0.
+
+## Streaming API and theorem (session 5)
+
+| # | Mutation | Rejected by |
+|---|---|---|
+| 22 | `pack`: split the live buffer at `a.len() + 1` | `pack`, goal `split_at_mut-first-requires` |
+| 23 | `updated`: room `65 - live.len()` | `updated`, goal `returns-then-len-room` (`result ≡ specs.advance …`) |
+| 24 | `updated`: room `63 - live.len()` | `updated`, goal `full_block-block-requires` (block is 64 bytes) |
+| 25 | `updated`: count `n + chunk.len() + 1` | `updated`, struct invariant (`Sha256-invariant`) on the result |
+| 26 | `updated`: short branch when `chunk.len() <= room` (exact block boundary) | `updated`, goal `returns-then-len-room` |
+| 27 | `updated`: `pack(chunk, live)` (order swapped) | `updated`, goal `returns-then-len-room` |
+| 28 | `updated`: absorb remaining blocks from the old chaining state | `updated`, goal `returns` (full-block branch) |
+| 29 | `finalize`: pass `self.count + 1` | `finalize`, `finish_blocks` requirement `n < 2^61` (rejected by the length bound, not by the value equation) |
+| 30 | `new`: initial state all zeros instead of IV | `impl-Sha256-new`, goal `returns` (`result ≡ specs.absorbed []`) |
+| 31 | theorem statement only: `sha256 (flatten chunks ++ [0])` | `lemmas/Streaming.antt:177`, the proof no longer type-checks |
+| 32 | test client `split_digest` drops `h.update(second)` | `proofs/ForTests.antt:14`, its `result ≡ specs.sha256 input.now` |
+
+All eleven mutated builds exited with status 1; the restored build exited 0.

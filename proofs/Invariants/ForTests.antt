@@ -1,0 +1,24 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Test-only loops.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌<◌, ◌^◌
+from Rattle.sha256.crate.given use
+    all_splits-given, stream_million_a-given
+from native.List use length
+from std.Path use ◌≡◌
+
+-- The input length remains within the supported message domain.
+abbrev pub all_splits {𝓁} : all_splits-given {𝓁, _}
+all_splits = record {
+  splits = λ now. length now.input.now < 2 ^ 61;
+}
+
+-- Each update accounts for exactly the bytes removed from rest.
+abbrev pub stream_million_a {𝓁} : stream_million_a-given {𝓁, _}
+stream_million_a = record {
+  pieces = λ now. now.h.0 + length now.rest.now ≡ 1000000;
+}

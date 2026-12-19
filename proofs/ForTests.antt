@@ -1,0 +1,14 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A client that splits its input, updates twice and finalizes obtains
+-- the same mathematical digest as the one-shot implementation.
+
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.sha256.crate.needs use split_digest-returns-goal
+from Rattle.sha256.specs.Lemmas.Streaming use split_equivalence
+
+pub split_digest-returns {𝓁} : split_digest-returns-goal {𝓁}
+split_digest-returns known =
+    grind_qf (split_equivalence known.args.input.now known.args.i)
