@@ -1,12 +1,16 @@
 # Mutation tests
 
-Each row breaks the implementation on purpose, in `src/lib.rt` only, and
-records the declaration or proof goal that rejects the change. The
-original file was then restored, and `bazel build //:sha256` passed again.
+Each row records a deliberate change and the declaration or proof goal
+that rejected it. The changes were applied one at a time and reverted.
+Rows 1–16 and 22–32 target the library (`bazel build //:sha256`).
+Rows 17–21 target its executable consumer (`bazel build //check:check`).
+Row 31 changes the theorem statement itself; row 32 changes a test client.
 
 Compiler: Rattle built from source at upstream rev `3237c149` (x86-64 Linux).
-Command for every row: `bazel build //:sha256`, with upstream's default
-`checked=off` (no prechecked proof packs trusted).
+The builds used upstream's default `checked=off` (no prechecked proof
+packs trusted).
+
+## Library (rows 1–16)
 
 | # | Change in `src/lib.rt` | Result | Rejected by |
 |---|---|---|---|
@@ -70,10 +74,10 @@ error: `read_word` has goals that its tactic doesn't prove
     goal copy_chunk_at-bytes-requires, line 53 : ⟦start + N ≤ length slice.now⟧ where slice = as_slice.result, start = (4 * args.i) + 1
 ```
 
-## Interpretation
+## Interpreting the first nine changes
 
-Each mutation was applied independently to the implementation. The
-mathematical specification and proof declarations were unchanged.
+For rows 1–9, only `src/lib.rt` changed. The mathematical specification
+and proof files were unchanged.
 
 The two constant mutations fail by computation of the corresponding
 list equality. The rotation and parsing mutations leave proof obligations
@@ -87,9 +91,8 @@ The incorrect word offset also has a direct boundary witness. For
 array. The build reports both the failed bounds obligation and the
 failed return-value obligation.
 
-All nine mutated builds exited with status 1 (rows 6–9 were added in
-session 3, after the compression function was proven). Restoring the original
-implementation produced a successful build with status 0.
+For rows 1–9 the changed builds exited with status 1. Restoring the
+original implementation produced a successful build with status 0.
 
 These experiments check that the stated contracts detect these specific
 changes. They provide no independent proof that the specification

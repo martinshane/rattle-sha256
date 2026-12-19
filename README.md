@@ -3,9 +3,8 @@
 A formally verified SHA-256 library for [Rattle](https://github.com/anthropics/rattle),
 with a mathematical specification and functional correctness proofs in AnTT.
 
-The goal is to prove that the scalar implementation computes the SHA-256
-digest specified by FIPS 180-4 for every supported input, including messages
-supplied in arbitrary chunks.
+The scalar implementation accepts a complete message or a sequence of
+chunks. Both APIs compute the same digest for supported inputs.
 
 > **Status — v0.1.** One-shot SHA-256 is proven:
 > `digest(input)` returns exactly the FIPS 180-4 SHA-256 digest of
@@ -18,15 +17,30 @@ supplied in arbitrary chunks.
 > "Proven" for the library means its theorem checks: Rattle's contracts
 > hold for the compiled intermediate representation (MIR). The `check/`
 > consumer goes further: it is a proved executable with an unconditional
-> whole-program verdict (no axioms, no foreign code) whose contract says
-> the bytes it writes to stdout are the lowercase hex of `specs.sha256` of
-> the bytes it read, plus a line feed. See [check/TRUST.md](check/TRUST.md).
+> whole-program verdict (no axioms, no foreign code). On success, it writes
+> the lowercase hex of `specs.sha256` of the bytes it read, plus a line feed.
+> See [check/TRUST.md](check/TRUST.md) for the I/O and length conditions.
 
-## Current progress
+## How this was built
+
+Shane Martin chose to use AI to build and verify libraries for Rattle.
+Claude and Codex contributed code, proofs and tests.
+
+**What if a caller forgets the second chunk?** The [test client](src/lib.rt#L676-L688)
+splits a message in two and promises to return the digest of the whole
+message. In [mutation 32](MUTATIONS.md#streaming-api-and-theorem-session-5),
+we deliberately omitted `h.update(second)`. The library was unchanged,
+but the [proof of the caller's promise](proofs/ForTests.antt#L12-L14)
+no longer checked. Restoring the call brought the build back to green.
+
+This is evidence about functional correctness against the specification,
+not a security assessment or official FIPS validation.
+
+## Verification results
 
 | Component | Status |
 |---|---|
-| Mathematical specification | Written, accepted by the checker; everything except the streaming model is used by proven code |
+| Mathematical specification | Checked, including the streaming model used by the API contracts |
 | Initial hash and round constants | Proven equal to the specification's tables (`iv_matches`, `k_matches`) |
 | 32-bit rotation | Proven (`rotr`) |
 | Big-endian word parsing | Proven (`read_word`) |
@@ -34,7 +48,7 @@ supplied in arbitrary chunks.
 | Compression rounds and feed-forward | Proven (`round_step`, `work`, `feed_forward`) |
 | Compression function | Proven (`compress`, public) |
 | Tests | 22 of 22 pass: NIST's worked examples for `compress` (incl. the two-block intermediate state), padding boundaries, and one-shot digests of the empty string, `abc`, the 448-bit and 896-bit NIST messages and one million `a`s; streaming at every split point of `abc`, the 448- and 896-bit messages and block boundaries, and one million `a`s in 1,000-byte chunks |
-| Mutation tests | 32 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
+| Mutation tests | 32 deliberate changes, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
 | Padding (§5.1.1) | Proven (`padded_len`, `pad_tail`) |
 | Digest serialization | Proven (`encode`) |
 | Complete-message block processing | Proven (`absorb_blocks`, `finish_blocks`), plus the concatenation lemma `blocks_extend` |
@@ -73,16 +87,10 @@ library.
 
 ## API
 
-Available now:
-
 ```rust
 pub fn compress(state: &mut [u32; 8], block: &[u8; 64])
 pub fn digest(input: &[u8]) -> [u8; 32]
-```
 
-Planned:
-
-```rust
 impl Sha256 {
     pub fn new() -> Sha256
     pub fn update(&mut self, chunk: &[u8])
@@ -99,12 +107,11 @@ pub fn digest(input: &[u8]) -> [u8; 32]
     ensures { result ≡ specs.sha256 input.now }
 ```
 
-The length bound is a proof obligation for callers. Rattle's `requires`
+The [streaming theorem](lemmas/Streaming.antt#L171-L178) covers every finite
+list of chunks, including empty chunks. The API has a separate length
+requirement: callers must prove that the input to `digest` and the total
+length after each `update` stay below 2^61 bytes. Rattle's `requires`
 clauses do not perform runtime checks.
-
-The planned streaming theorem states that hashing any finite sequence
-of chunks produces the same digest as hashing their concatenation,
-provided the total message length is supported.
 
 The streaming model retains a byte count, eight chaining words and the
 unprocessed suffix of the message. Empty chunks are permitted.
@@ -173,39 +180,9 @@ build is required to check the complete crate.
 All of these commands were run for this project with a compiler built
 from upstream rev `3237c149`, with the sibling layout above.
 
-## Roadmap
-
-### v0.1 — Verified SHA-256 compression function
-
-- Check the complete mathematical specification.
-- Prove the message schedule and 64-round compression function.
-- Prove big-endian digest serialization.
-- Test explicitly padded single-block and multi-block messages.
-- Document proof failures caused by deliberate implementation mutations.
-
-This milestone covers compression and serialization. Padding arbitrary
-messages remains part of the next milestone.
-
-### v0.2 — Verified one-shot hashing
-
-- Prove padding and complete-message processing.
-- Provide the public `digest` function.
-- Build a separately verified consumer.
-- Run published SHA-256 known-answer tests, including the
-  [NIST byte-oriented test vectors](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing).
-
-### v0.3 — Verified streaming
-
-- Provide `Sha256::new`, `update` and `finalize`.
-- Prove equivalence to hashing the concatenated message.
-- Test arbitrary chunk boundaries and empty updates.
-
-A future SHA-NI implementation could target the same specification if
-Rattle exposes suitable verified intrinsics.
-
 ## Verification scope and trusted base
 
-The intended theorem concerns functional correctness with respect to
+The library theorems establish functional correctness with respect to
 the mathematical specification in this repository.
 
 The correspondence between that specification and FIPS 180-4 requires
