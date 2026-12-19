@@ -1,13 +1,13 @@
 # rattle-sha256
 
-A work-in-progress SHA-256 library for [Rattle](https://github.com/anthropics/rattle),
+A formally verified SHA-256 library for [Rattle](https://github.com/anthropics/rattle),
 with a mathematical specification and functional correctness proofs in AnTT.
 
 The goal is to prove that the scalar implementation computes the SHA-256
 digest specified by FIPS 180-4 for every supported input, including messages
 supplied in arbitrary chunks.
 
-> **Status — early development.** One-shot SHA-256 is proven:
+> **Status — v0.1.** One-shot SHA-256 is proven:
 > `digest(input)` returns exactly the FIPS 180-4 SHA-256 digest of
 > `input` (as defined in `specs/Lib.antt`) for every byte string shorter
 > than 2^61 bytes, including padding and big-endian serialization.
