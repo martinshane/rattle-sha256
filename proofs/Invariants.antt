@@ -1,0 +1,30 @@
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The schedule prefix and the eight working variables.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.sha256.crate.given use message_schedule-given, work-given
+use Rattle.sha256.specs as specs
+from native.List use take
+from std.Path use ◌≡◌
+
+-- After i iterations, exactly the first i words have their specified values.
+abbrev pub message_schedule {𝓁} : message_schedule-given {𝓁, _}
+message_schedule = record {
+  loop-i = λ now.
+      (now.i ≤ 64)
+      × (take now.i now.ws ≡ specs.message_schedule now.args.block.now now.i);
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+-- After i iterations, v is the specified state after i rounds.
+abbrev pub work {𝓁} : work-given {𝓁, _}
+work = record {
+  loop-i = λ now.
+      (now.i ≤ 64)
+      × (now.v ≡ specs.steps now.args.initial now.args.ws.now now.i);
+  loop-i-measure = λ now. 64 - now.i;
+}

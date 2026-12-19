@@ -7,11 +7,12 @@ The goal is to prove that the scalar implementation computes the SHA-256
 digest specified by FIPS 180-4 for every supported input, including messages
 supplied in arbitrary chunks.
 
-> **Status — early development.** The first primitives are proven: the
-> 32-bit rotation, big-endian word parsing and both constant tables check
-> against the specification with Rattle built from upstream rev `3237c149`.
-> The compression function and digest are not implemented yet, so there is
-> no usable digest API.
+> **Status — early development.** The SHA-256 compression function is
+> proven: `compress` updates any chaining state exactly as FIPS 180-4
+> §6.2.2 specifies, for every 64-byte block, checked with Rattle built
+> from upstream rev `3237c149`. Padding, digest serialization and the
+> one-shot/streaming API are not implemented yet, so there is no
+> `digest` function yet.
 >
 > "Proven" here means the library's theorem checks: Rattle's contracts
 > hold for the compiled intermediate representation (MIR). A whole-program
@@ -22,14 +23,15 @@ supplied in arbitrary chunks.
 
 | Component | Status |
 |---|---|
-| Mathematical specification | Written, accepted by the checker (definitions only; most of it is not yet used by proven code) |
+| Mathematical specification | Written, accepted by the checker; the compression part is used by proven code, padding/digest/streaming parts not yet |
 | Initial hash and round constants | Proven equal to the specification's tables (`iv_matches`, `k_matches`) |
 | 32-bit rotation | Proven (`rotr`) |
 | Big-endian word parsing | Proven (`read_word`) |
-| Primitive tests | 7 of 7 pass |
-| Mutation tests | 5 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
-| Message schedule | Specified |
-| Compression | Specified |
+| Message schedule (64 words) | Proven (`message_schedule`, `schedule_word`, `next_word`) |
+| Compression rounds and feed-forward | Proven (`round_step`, `work`, `feed_forward`) |
+| Compression function | Proven (`compress`, public) |
+| Tests | 10 of 10 pass, including NIST's worked examples (`abc`, and the two-block message with its intermediate state) and the empty message |
+| Mutation tests | 9 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
 | Padding and digest serialization | Specified |
 | One-shot hashing | Planned |
 | Streaming hashing | Mathematical model written |

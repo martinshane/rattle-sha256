@@ -15,6 +15,10 @@ Command for every row: `bazel build //:sha256`, with upstream's default
 | 3 | `rotr`: `x << (32u32 - n)` → `x << (31u32 - n)` | build fails | `rotr`, goal `returns`: `result ≡ specs.rotr32 x n` |
 | 4 | `rotr` precondition: `n < 32` → `n < 33` | build fails | `rotr`, goal `overflow_shr-result`: `args.n < 32` (counterexample `n = 32`, `x = 0`) |
 | 5 | `read_word`: offset `4 * i` → `4 * i + 1` | build fails | `read_word`, goal `copy_chunk_at-bytes-requires`: `start + N ≤ length slice.now` |
+| 6 | `schedule_word`: `ws[i - 15]` → `ws[i - 14]` | build fails | `schedule_word`, goal `returns` (the FIPS schedule recurrence) |
+| 7 | `second_sum`: majority `(a & b) ^ (a & c) ^ (b & c)` → `(a & b) ^ (a & c) \| (b & c)` | build fails | `second_sum`, goal `returns`: `result ≡ temp2 a b c` |
+| 8 | `feed_forward`: `h.wrapping_add(hh)` → `h.wrapping_add(gg)` | build fails | the explicit `feed_forward-returns` proof (`proofs/Lib.antt:138`): expected `element-v-8`, found `element-v-7` |
+| 9 | `work`: round input `K[i] + W[i]` → `K[i] + W[i] + 1` | build fails | `work`, goal `loop-i-preserved` (the 64-round invariant) |
 
 ## Compiler messages
 
@@ -76,7 +80,8 @@ The incorrect word offset also has a direct boundary witness. For
 array. The build reports both the failed bounds obligation and the
 failed return-value obligation.
 
-All five mutated builds exited with status 1. Restoring the original
+All nine mutated builds exited with status 1 (rows 6–9 were added in
+session 3, after the compression function was proven). Restoring the original
 implementation produced a successful build with status 0.
 
 These experiments check that the stated contracts detect these specific

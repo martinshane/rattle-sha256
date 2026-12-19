@@ -100,3 +100,227 @@ fn last_word() {
     block[63] = 0xef;
     assert_eq!(read_word(&block, 15), 0x89ab_cdefu32);
 }
+
+// ---- FIPS 180-4 §6.2.2, step 1. Message schedule.
+
+ghost { from std.List use zip_with };
+ghost { from RattleDenotation.Sha256 use temp1, temp2 };
+
+#[total]
+#[inline(always)]
+fn next_word(w2: u32, w7: u32, w15: u32, w16: u32) -> u32
+    ensures { result ≡ specs.next w2 w7 w15 w16 }
+{
+    let s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >> 10u32);
+    let s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >> 3u32);
+
+    s1.wrapping_add(w7).wrapping_add(s0).wrapping_add(w16)
+}
+
+/// Compute word i using only the completed prefix of the schedule.
+#[total]
+#[inline(always)]
+fn schedule_word(block: &[u8; 64], ws: &[u32; 64], i: usize) -> u32
+    requires { i < 64 }
+    ensures {
+        result ≡ cond (ltb i 16)
+            (specs.read_word block.now i)
+            (specs.next
+                (specs.word (take i ws.now) (i - 2))
+                (specs.word (take i ws.now) (i - 7))
+                (specs.word (take i ws.now) (i - 15))
+                (specs.word (take i ws.now) (i - 16)))
+    }
+{
+    if i < 16 {
+        return read_word(block, i);
+    }
+
+    next_word(
+        ws[i - 2],
+        ws[i - 7],
+        ws[i - 15],
+        ws[i - 16],
+    )
+}
+
+/// Expand one 512-bit block into its sixty-four schedule words.
+#[total]
+fn message_schedule(block: &[u8; 64]) -> [u32; 64]
+    ensures { result ≡ specs.message_schedule block.now 64 }
+{
+    let mut ws = [0u32; 64];
+    let mut i = 0usize;
+
+    while i < 64 {
+        let w = schedule_word(block, &ws, i);
+        ws[i] = w;
+        i += 1;
+    }
+
+    ws
+}
+
+// ---- FIPS 180-4 §6.2.2, steps 2 and 3. Compression rounds.
+
+#[total]
+#[inline(always)]
+fn first_sum(e: u32, f: u32, g: u32, h: u32, kw: u32) -> u32
+    ensures { result ≡ temp1 e f g h kw }
+{
+    let sigma = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+    let choose = (e & f) ^ ((!e) & g);
+
+    h.wrapping_add(sigma).wrapping_add(choose).wrapping_add(kw)
+}
+
+#[total]
+#[inline(always)]
+fn second_sum(a: u32, b: u32, c: u32) -> u32
+    ensures { result ≡ temp2 a b c }
+{
+    let sigma = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+    let majority = (a & b) ^ (a & c) ^ (b & c);
+
+    sigma.wrapping_add(majority)
+}
+
+/// Perform one round with kw = K[i] + W[i] modulo 2^32.
+#[total]
+#[inline(always)]
+fn round_step(v: [u32; 8], kw: u32) -> [u32; 8]
+    ensures { result ≡ specs.round v kw }
+{
+    let [a, b, c, d, e, f, g, h] = v;
+    let t1 = first_sum(e, f, g, h, kw);
+    let t2 = second_sum(a, b, c);
+
+    [
+        t1.wrapping_add(t2),
+        a,
+        b,
+        c,
+        d.wrapping_add(t1),
+        e,
+        f,
+        g,
+    ]
+}
+
+/// Compute the eight working variables after sixty-four rounds.
+#[total]
+fn work(initial: [u32; 8], ws: &[u32; 64]) -> [u32; 8]
+    ensures { result ≡ specs.steps initial ws.now 64 }
+{
+    let mut v = initial;
+    let mut i = 0usize;
+
+    while i < 64 {
+        let kw = K[i].wrapping_add(ws[i]);
+        v = round_step(v, kw);
+        i += 1;
+    }
+
+    v
+}
+
+// ---- FIPS 180-4 §6.2.2, step 4. Feed-forward.
+
+#[total]
+#[inline(always)]
+fn feed_forward(initial: [u32; 8], v: [u32; 8]) -> [u32; 8]
+    ensures { result ≡ zip_with specs.add32 initial v }
+{
+    let [a, b, c, d, e, f, g, h] = initial;
+    let [aa, bb, cc, dd, ee, ff, gg, hh] = v;
+
+    [
+        a.wrapping_add(aa),
+        b.wrapping_add(bb),
+        c.wrapping_add(cc),
+        d.wrapping_add(dd),
+        e.wrapping_add(ee),
+        f.wrapping_add(ff),
+        g.wrapping_add(gg),
+        h.wrapping_add(hh),
+    ]
+}
+
+/// Compress one 64-byte block into an arbitrary SHA-256 chaining state.
+///
+/// The caller supplies the block as-is, including any required padding.
+#[total]
+pub fn compress(state: &mut [u32; 8], block: &[u8; 64])
+    ensures { state.new ≡ specs.compress state.old block.now }
+{
+    let initial = *state;
+    let ws = message_schedule(block);
+    let v = work(initial, &ws);
+
+    *state = feed_forward(initial, v);
+}
+
+// ---- Known-answer tests for compression of pre-padded blocks.
+
+#[test]
+fn compress_empty() {
+    let mut state = IV;
+    let mut block = [0u8; 64];
+    block[0] = 0x80;
+
+    compress(&mut state, &block);
+
+    assert_eq!(state, [
+        0xe3b0_c442u32, 0x98fc_1c14, 0x9afb_f4c8, 0x996f_b924,
+        0x27ae_41e4, 0x649b_934c, 0xa495_991b, 0x7852_b855,
+    ]);
+}
+
+#[test]
+fn compress_abc() {
+    let mut state = IV;
+    let mut block = [0u8; 64];
+
+    block[0] = 0x61;
+    block[1] = 0x62;
+    block[2] = 0x63;
+    block[3] = 0x80;
+    block[63] = 24;
+
+    compress(&mut state, &block);
+
+    assert_eq!(state, [
+        0xba78_16bfu32, 0x8f01_cfea, 0x4141_40de, 0x5dae_2223,
+        0xb003_61a3, 0x9617_7a9c, 0xb410_ff61, 0xf200_15ad,
+    ]);
+}
+
+#[test]
+fn compress_two_blocks() {
+    let mut state = IV;
+    let mut first = [0u8; 64];
+    let mut second = [0u8; 64];
+
+    first[..56].copy_from_slice(
+        b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    );
+    first[56] = 0x80;
+
+    // The original message has 448 bits.
+    second[62] = 0x01;
+    second[63] = 0xc0;
+
+    compress(&mut state, &first);
+
+    assert_eq!(state, [
+        0x85e6_55d6u32, 0x417a_1795, 0x3363_376a, 0x624c_de5c,
+        0x76e0_9589, 0xcac5_f811, 0xcc4b_32c1, 0xf20e_533a,
+    ]);
+
+    compress(&mut state, &second);
+
+    assert_eq!(state, [
+        0x248d_6a61u32, 0xd206_38b8, 0xe5c0_2693, 0x0c3e_6039,
+        0xa33c_e459, 0x64ff_2167, 0xf6ec_edd4, 0x19db_06c1,
+    ]);
+}

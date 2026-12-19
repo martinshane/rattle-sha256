@@ -1,3 +1,151 @@
 -- SPDX-License-Identifier: Apache-2.0
 
+-- Equations for the scalar SHA-256 implementation.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
 pub from Rattle.core.specs.Lemmas.Auto use with_powers as default_tactic
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, written_next
+from Rattle.sha256.crate.needs use feed_forward-returns-goal
+from Rattle.sha256.specs use
+    add32, compress, k_matches, message_schedule, next, read_word, round,
+    steps, word
+from Rattle.sha256.types use K
+from native.Bool use ltb
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or-take, length, take_of_length-le
+from native.Numerals use add-one
+from std.Bool use cond
+from std.List use List, [], zip_with, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Array reads
+
+-- A successful array read agrees with the specification's word lookup.
+pub word_is : (xs : List ℕ) (i : ℕ) {x : ℕ}
+    → get_elem? xs i ≡ some x
+    → word xs i ≡ x
+word_is xs i found =
+    cc only (found, get_elem?-eq-get_or xs 0 (at_bound xs i found))
+
+-- ---- Message schedule
+
+pub schedule_zero : (block : List ℕ)
+    → message_schedule block 0 ≡ []
+unfolding message_schedule
+schedule_zero _ = refl
+
+pub schedule_succ : (block : List ℕ) (i : ℕ)
+    → message_schedule block (i + 1) ≡
+        (let ws = message_schedule block i in
+         ws ++ [ cond (ltb i 16)
+            (read_word block i)
+            (next (word ws (i - 2)) (word ws (i - 7))
+                (word ws (i - 15)) (word ws (i - 16))) ])
+unfolding message_schedule
+schedule_succ block i = ap (message_schedule block) (add-one i)
+
+pub ruleset schedule_word-default_tactic =
+    (default_tactic, word_is, get_or-take)
+
+pub ruleset message_schedule-default_tactic =
+    (default_tactic, schedule_zero, schedule_succ, written_next,
+        take_of_length-le)
+
+-- ---- Compression rounds
+
+pub steps_zero : (initial ws : List ℕ)
+    → steps initial ws 0 ≡ initial
+unfolding steps
+steps_zero _ _ = refl
+
+-- Use the already checked equality of the two constant tables.
+-- This exposes the implementation's K directly to the round loop.
+pub steps_succ : (initial ws : List ℕ) (i : ℕ)
+    → steps initial ws (i + 1)
+        ≡ round (steps initial ws i) (add32 (word K i) (word ws i))
+unfolding steps
+steps_succ initial ws i =
+    ap (steps initial ws) (add-one i)
+    ∙ ap (λ constants.
+        round (steps initial ws i) (add32 (word constants i) (word ws i)))
+        (sym k_matches)
+
+pub ruleset work-default_tactic =
+    (default_tactic, word_is, steps_zero, steps_succ)
+
+-- ---- Feed-forward
+
+-- Reconstruct a list from its length and indexed reads.
+abbrev tab : ℕ → (ℕ → ℕ) → List ℕ
+tab zero _ = []
+tab (suc n) f = f 0 ∷ tab n (λ i. f (suc i))
+
+tab_words : (xs : List ℕ) → xs ≡ tab (length xs) (λ i. word xs i)
+tab_words [] = refl
+tab_words (x ∷ xs) = λ t. x ∷ tab_words xs t
+
+eight : (xs : List ℕ) → length xs ≡ 8
+    → xs ≡ [
+        word xs 0, word xs 1, word xs 2, word xs 3,
+        word xs 4, word xs 5, word xs 6, word xs 7
+    ]
+eight xs len = tab_words xs ∙ ap (λ n. tab n (λ i. word xs i)) len
+
+-- Open zip_with only here, after establishing both list shapes.
+sums8 : (xs ys : List ℕ) → length xs ≡ 8 → length ys ≡ 8
+    → zip_with add32 xs ys ≡ [
+        add32 (word xs 0) (word ys 0), add32 (word xs 1) (word ys 1),
+        add32 (word xs 2) (word ys 2), add32 (word xs 3) (word ys 3),
+        add32 (word xs 4) (word ys 4), add32 (word xs 5) (word ys 5),
+        add32 (word xs 6) (word ys 6), add32 (word xs 7) (word ys 7)
+    ]
+unfolding zip_with
+sums8 xs ys lx ly = λ t. zip_with add32 (eight xs lx t) (eight ys ly t)
+
+-- One u32 addition, expressed in terms of the two original lists.
+sum_is : (xs ys : List ℕ) (i : ℕ) {a b r : ℕ}
+    → get_elem? xs i ≡ some a
+    → get_elem? ys i ≡ some b
+    → r ≡ add32 a b
+    → r ≡ add32 (word xs i) (word ys i)
+sum_is xs ys i left right value =
+    value ∙ sym (ap₂ add32 (word_is xs i left) (word_is ys i right))
+
+pub feed_forward-returns {𝓁} : feed_forward-returns-goal {𝓁}
+feed_forward-returns known =
+    let xs = known.args.initial in
+    let ys = known.args.v in
+    let actual : ◌≡◌ {A = List ℕ} _ _ = λ t. [
+        sum_is xs ys 0 known.element-initial.is known.element-v.is
+            known.wrapping_add.ensures.value t,
+        sum_is xs ys 1 known.element-initial-2.is known.element-v-2.is
+            known.wrapping_add-2.ensures.value t,
+        sum_is xs ys 2 known.element-initial-3.is known.element-v-3.is
+            known.wrapping_add-3.ensures.value t,
+        sum_is xs ys 3 known.element-initial-4.is known.element-v-4.is
+            known.wrapping_add-4.ensures.value t,
+        sum_is xs ys 4 known.element-initial-5.is known.element-v-5.is
+            known.wrapping_add-5.ensures.value t,
+        sum_is xs ys 5 known.element-initial-6.is known.element-v-6.is
+            known.wrapping_add-6.ensures.value t,
+        sum_is xs ys 6 known.element-initial-7.is known.element-v-7.is
+            known.wrapping_add-7.ensures.value t,
+        sum_is xs ys 7 known.element-initial-8.is known.element-v-8.is
+            known.wrapping_add-8.ensures.value t
+    ] in
+    actual ∙ sym (sums8 xs ys known.ranges.initial-length known.ranges.v-length)
+
+-- ---- A complete block
+
+pub compress_eq : (initial block : List ℕ)
+    → compress initial block
+        ≡ zip_with add32 initial (steps initial (message_schedule block 64) 64)
+unfolding compress
+compress_eq _ _ = refl
+
+pub ruleset compress-default_tactic =
+    (default_tactic, compress_eq)
