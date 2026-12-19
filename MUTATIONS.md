@@ -1,0 +1,84 @@
+# Mutation tests
+
+Each row breaks the implementation on purpose, in `src/lib.rt` only, and
+records the declaration or proof goal that rejects the change. The
+original file was then restored, and `bazel build //:sha256` passed again.
+
+Compiler: Rattle built from source at upstream rev `3237c149` (x86-64 Linux).
+Command for every row: `bazel build //:sha256`, with upstream's default
+`checked=off` (no prechecked proof packs trusted).
+
+| # | Change in `src/lib.rt` | Result | Rejected by |
+|---|---|---|---|
+| 1 | `K[0]`: `0x428a_2f98` → `0x428a_2f99` | build fails | `k_matches = refl` (`specs/Lib.antt:74`) |
+| 2 | `IV[0]`: `0x6a09_e667` → `0x6a09_e666` | build fails | `iv_matches = refl` (`specs/Lib.antt:70`) |
+| 3 | `rotr`: `x << (32u32 - n)` → `x << (31u32 - n)` | build fails | `rotr`, goal `returns`: `result ≡ specs.rotr32 x n` |
+| 4 | `rotr` precondition: `n < 32` → `n < 33` | build fails | `rotr`, goal `overflow_shr-result`: `args.n < 32` (counterexample `n = 32`, `x = 0`) |
+| 5 | `read_word`: offset `4 * i` → `4 * i + 1` | build fails | `read_word`, goal `copy_chunk_at-bytes-requires`: `start + N ≤ length slice.now` |
+
+## Compiler messages
+
+Row 1:
+
+```
+error: computed as far as they go, the two types differ only where one has `1116352408` (expected) and the other has `1116352409` (found): expected type `K ≡ k`, but this has type `K ≡ K`
+  --> specs/Lib.antt:74:13
+   |
+74 | k_matches = refl
+   |             ^^^^
+```
+
+Row 2:
+
+```
+error: computed as far as they go, the two types differ only where one has `1779033703` (expected) and the other has `1779033702` (found): expected type `IV ≡ iv`, but this has type `IV ≡ IV`
+  --> specs/Lib.antt:70:14
+```
+
+Row 3:
+
+```
+error: `rotr` has goals that its tactic doesn't prove
+  --> src/lib.rt:39:1
+    goal returns, line 43 : ⟦result ≡ specs.rotr32 x n⟧ where x = args.x, n = args.n, result = bit_or (args.x / (2 ^ args.n)) ((args.x * (2 ^ (31 - args.n))) % (2 ^ 32))
+```
+
+Row 4:
+
+```
+error: `rotr` has goals that its tactic doesn't prove
+    goal overflow_shr-result, line 43 : args.n < 32
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ known.args.n 32`, at `known.args.n` = `32`, `known.args.x` = `0`
+```
+
+Row 5:
+
+```
+error: `read_word` has goals that its tactic doesn't prove
+  --> src/lib.rt:49:1
+    goal copy_chunk_at-bytes-requires, line 53 : ⟦start + N ≤ length slice.now⟧ where slice = as_slice.result, start = (4 * args.i) + 1
+```
+
+## Interpretation
+
+Each mutation was applied independently to the implementation. The
+mathematical specification and proof declarations were unchanged.
+
+The two constant mutations fail by computation of the corresponding
+list equality. The rotation and parsing mutations leave proof obligations
+that the checker cannot discharge.
+
+For the weakened rotation precondition, the checker reports a concrete
+counterexample with `x = 0` and `n = 32`.
+
+The incorrect word offset also has a direct boundary witness. For
+`i = 15`, it requests four bytes starting at offset 61 of a 64-byte
+array. The build reports both the failed bounds obligation and the
+failed return-value obligation.
+
+All five mutated builds exited with status 1. Restoring the original
+implementation produced a successful build with status 0.
+
+These experiments check that the stated contracts detect these specific
+changes. They provide no independent proof that the specification
+correctly transcribes FIPS 180-4.

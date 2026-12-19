@@ -7,20 +7,27 @@ The goal is to prove that the scalar implementation computes the SHA-256
 digest specified by FIPS 180-4 for every supported input, including messages
 supplied in arbitrary chunks.
 
-> **Status — early development.** The specification and first implementation
-> primitives have been written. The toolchain has not yet checked them.
-> No correctness claim has been established, and there is no usable digest
-> API yet.
+> **Status — early development.** The first primitives are proven: the
+> 32-bit rotation, big-endian word parsing and both constant tables check
+> against the specification with Rattle built from upstream rev `3237c149`.
+> The compression function and digest are not implemented yet, so there is
+> no usable digest API.
+>
+> "Proven" here means the library's theorem checks: Rattle's contracts
+> hold for the compiled intermediate representation (MIR). A whole-program
+> verdict needs a proved executable that uses the library; that comes with
+> the planned `check/` consumer.
 
 ## Current progress
 
 | Component | Status |
 |---|---|
-| Mathematical specification | Written, awaiting checking |
-| Initial hash and round constants | Written, equality checks awaiting verification |
-| 32-bit rotation | Implemented, proof pending |
-| Big-endian word parsing | Implemented, proof pending |
-| Primitive tests | Written, awaiting execution |
+| Mathematical specification | Written, accepted by the checker (definitions only; most of it is not yet used by proven code) |
+| Initial hash and round constants | Proven equal to the specification's tables (`iv_matches`, `k_matches`) |
+| 32-bit rotation | Proven (`rotr`) |
+| Big-endian word parsing | Proven (`read_word`) |
+| Primitive tests | 7 of 7 pass |
+| Mutation tests | 5 deliberate bugs, each rejected by the build; see [MUTATIONS.md](MUTATIONS.md) |
 | Message schedule | Specified |
 | Compression | Specified |
 | Padding and digest serialization | Specified |
@@ -148,8 +155,8 @@ bazel run //:sha256.tests.dev
 The `.dev` targets provide incremental feedback. A successful normal
 build is required to check the complete crate.
 
-These commands are the intended workflow and have not yet been validated
-for this project.
+All of these commands were run for this project with a compiler built
+from upstream rev `3237c149`, with the sibling layout above.
 
 ## Roadmap
 
